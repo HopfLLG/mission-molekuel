@@ -4,7 +4,7 @@ import { STATIONEN, FREI, LEVEL } from './data.js';
 import { BEGRIFFE } from './begriffe.js';
 import { renderTask } from './tasks.js';
 import { renderLab, renderExp, LAB_NEED } from './labs.js';
-import { api, channel, errText } from './online.js';
+import { api, channel, errText, isMissing } from './online.js';
 import { viewBlitz, viewDuelLobby, runDuel, viewTeam, viewBoss } from './games.js';
 
 const KEY = 'zmk9-state';
@@ -90,7 +90,7 @@ let invClose = null;
 function onLobbyMsg(m) {
   if (m.to !== S.me.player_id) return;
   if (m.t === 'inv') {
-    if (status !== 'frei') { lobby.send({ t: 'inv-re', to: m.from, id: m.id, ok: false, busy: true }); return; }
+    if (status !== 'frei' || !offen('spiele')) { lobby.send({ t: 'inv-re', to: m.from, id: m.id, ok: false, busy: true }); return; }
     beep('tick');
     invClose?.();
     invClose = modal(h('div', { class: 'center' }, h('div', { class: 'bigicon' }, '⚔️'), h('h3', {}, `${m.alias} fordert dich zum Molekül-Duell heraus!`),
@@ -107,6 +107,33 @@ function onLobbyMsg(m) {
     else toast(m.busy ? `${esc(p.opp.alias)} ist gerade beschäftigt.` : `${esc(p.opp.alias)} hat abgelehnt.`, 'warn');
   }
 }
+
+// ---------------------------------------------------------------------
+//  Freigaben durch die Lehrkraft (Spiele, virtuelles Labor)
+//  Standard: gesperrt. Ohne Anmeldung bleibt beides gesperrt.
+// ---------------------------------------------------------------------
+const offen = (was) => online() && !!S.flags?.[was];
+async function ladeFreigaben() {
+  if (!online() || document.hidden) return;
+  const me = S.me;
+  let f;
+  try { f = await api.flags(me); } catch (e) {
+    if (!isMissing(e)) return; // z. B. kein Netz: letzten Stand behalten
+    f = { spiele: true, labor: true }; // Datenbank noch ohne Freigaben: nichts sperren
+  }
+  if (S.me !== me || !f) return;
+  const neu = ['spiele', 'labor'].filter((k) => !!f[k] !== !!S.flags?.[k]);
+  if (!neu.length) return;
+  S.flags = { spiele: !!f.spiele, labor: !!f.labor }; save();
+  neu.forEach((k) => toast(`${k === 'spiele' ? '🎮 Spiele' : '🔬 Virtuelles Labor'}: ${S.flags[k] ? 'freigegeben' : 'gesperrt'}`, S.flags[k] ? 'xp' : 'warn'));
+  dispatchEvent(new Event('zmk-flags'));
+}
+setInterval(ladeFreigaben, 5000);
+document.addEventListener('visibilitychange', ladeFreigaben);
+// Stationen bauen nur ihren Labor-Schritt neu auf, alle anderen Ansichten werden neu gezeichnet
+addEventListener('zmk-flags', () => { if (!['station', 'rang', 'begriffe'].includes(location.hash.replace(/^#\/?/, '').split('/')[0])) route(); });
+const gesperrt = (titel) => h('div', { class: 'card center' }, h('div', { class: 'bigicon' }, '🔒'), h('h3', {}, titel),
+  h('p', {}, online() ? 'Frau Hopf gibt das frei. Die Seite öffnet sich dann von selbst.' : 'Melde dich mit dem Klassencode an, damit Frau Hopf die Freigabe erteilen kann.'));
 
 // ---------------------------------------------------------------------
 //  Navigation
@@ -128,6 +155,7 @@ function route() {
   if (!S.me) return viewLogin(main);
   const p = location.hash.replace(/^#\/?/, '').split('/');
   document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === (p[0] || 'karte') || (a.dataset.tab === 'spiele' && p[0] === 'duell')));
+  if (((p[0] === 'spiele' && p[1]) || p[0] === 'duell') && !offen('spiele')) return main.append(gesperrt('Die Spiele sind noch gesperrt'));
   switch (p[0]) {
     case 'station': return viewStation(main, p[1]);
     case 'begriffe': return viewBegriffe(main);
@@ -159,7 +187,7 @@ function drawChip() {
     h('button', { class: 'iconbtn', title: sound.on ? 'Ton aus' : 'Ton an', 'aria-label': 'Ton an/aus', onclick: (e) => { sound.on = !sound.on; localStorage.setItem('zmk9-sound', sound.on ? '1' : '0'); e.currentTarget.textContent = sound.on ? '🔊' : '🔇'; } }, sound.on ? '🔊' : '🔇'),
     h('button', { class: 'iconbtn', title: 'Abmelden', 'aria-label': 'Abmelden', onclick: () => { if (confirm('Abmelden? Dein Fortschritt bleibt auf diesem Gerät gespeichert' + (online() ? ' und auf dem Server.' : '.'))) logout(); } }, '⏏')));
 }
-function logout() { lobby?.close(); lobby = null; S.me = null; save(); drawChip(); go('#/'); }
+function logout() { lobby?.close(); lobby = null; S.me = null; S.flags = null; save(); drawChip(); go('#/'); }
 
 // ---------------------------------------------------------------------
 //  Anmeldung
@@ -175,12 +203,12 @@ function viewLogin(root) {
     e.preventDefault(); err.textContent = ''; btn.disabled = true; btn.textContent = 'Verbinde …';
     try {
       const r = await api.join(code.value, alias.value, pin.value);
-      S.me = r;
+      S.me = r; S.flags = null;
       // Server-Stand übernehmen (höherer Wert gewinnt)
       S.prog.xp = Math.max(S.prog.xp, r.xp || 0);
       for (const [k, v] of Object.entries(r.stations || {})) { const s = S.prog.stations[k] || {}; if (!s.done || (s.stars || 0) < v) S.prog.stations[k] = { ...s, stars: v, done: true }; }
       if (S.prog.xp > (r.xp || 0)) S.pending.xp = S.prog.xp - (r.xp || 0);
-      save(); startLobby(); queueSync(); drawChip(); $('#tabs').hidden = false; go('#/karte');
+      save(); startLobby(); queueSync(); ladeFreigaben(); drawChip(); $('#tabs').hidden = false; go('#/karte');
     } catch (e2) { err.textContent = errText(e2); }
     btn.disabled = false; btn.textContent = 'Mission starten 🚀';
   } },
@@ -252,6 +280,9 @@ function viewStation(root, id) {
   const nav = h('div', { class: 'stnav' });
   root.append(h('section', { class: 'station' }, head, ziel, body, nav));
   ctx.onLeave(() => lab?.destroy());
+  const onFlags = () => { if (st.steps[run.i].k === 'lab') show(); };
+  addEventListener('zmk-flags', onFlags);
+  ctx.onLeave(() => removeEventListener('zmk-flags', onFlags));
   show();
   function show() {
     lab?.destroy(); lab = null;
@@ -276,7 +307,10 @@ function viewStation(root, id) {
         next.disabled = false;
       });
     }
-    if (s.k === 'lab') {
+    if (s.k === 'lab' && !offen('labor')) {
+      next.disabled = first && !frei; // schon geschaffte Stationen lassen sich weiter durchblättern
+      body.append(gesperrt('Das virtuelle Labor ist noch gesperrt'));
+    } else if (s.k === 'lab') {
       next.disabled = true;
       const need = LAB_NEED[s.lab];
       const prog = h('div', { class: 'labprog' }, h('span', {}), h('div', { class: 'pbar' }, h('i')));
@@ -358,14 +392,15 @@ function viewBegriffe(root) {
 //  Spiele
 // ---------------------------------------------------------------------
 function spielKarten() {
-  const k = (href, icon, t, sub, who, lock) => h('a', { class: 'game' + (lock ? ' needon' : ''), href }, h('span', { class: 'gicon' }, icon), h('b', {}, t), h('span', {}, sub), h('small', { class: 'who' }, who));
+  const zu = !offen('spiele');
+  const k = (href, icon, t, sub, who, lock) => h(zu ? 'div' : 'a', { class: 'game' + (lock ? ' needon' : '') + (zu ? ' locked' : ''), href: zu ? null : href }, h('span', { class: 'gicon' }, zu ? '🔒' : icon), h('b', {}, t), h('span', {}, sub), h('small', { class: 'who' }, who));
   return h('div', { class: 'games' },
     k('#/spiele/blitz', '⚡', 'Blitz-Runde', '60 Sekunden Fachbegriffe mit Combo-Bonus', 'allein'),
     k('#/spiele/duell', '⚔️', 'Molekül-Duell', 'Live gegen eine:n Mitschüler:in, 10 Fragen', 'Gruppenmodus · 2 Personen', !online()),
     k('#/spiele/team', '🧑‍🔬', 'Labor-Team-Mission', 'Jede Rolle hat geheime Infos. Nur gemeinsam lösbar!', 'Gruppenmodus · 2–4 Personen', !online()),
     k('#/spiele/boss', '👾', 'Klassen-Boss', 'Die ganze Klasse gegen Professor Unpolar', 'Klassenmodus · startet die Lehrkraft', !online()));
 }
-function viewSpiele(root) { root.append(h('section', {}, h('div', { class: 'card' }, h('h2', {}, '🎮 Spielen & üben'), online() ? '' : h('p', { class: 'note' }, 'Du übst ohne Anmeldung: Duell, Team und Boss brauchen den Klassencode.')), spielKarten())); }
+function viewSpiele(root) { root.append(h('section', {}, h('div', { class: 'card' }, h('h2', {}, '🎮 Spielen & üben'), offen('spiele') ? '' : h('p', { class: 'note' }, online() ? '🔒 Die Spiele sind noch gesperrt. Frau Hopf gibt sie frei.' : '🔒 Spiele gibt es nur nach Anmeldung mit Klassencode und Freigabe durch Frau Hopf.')), spielKarten())); }
 
 // ---------------------------------------------------------------------
 //  Rangliste
@@ -389,6 +424,6 @@ async function viewRang(root) {
 //  Start
 // ---------------------------------------------------------------------
 drawChip();
-if (online()) { startLobby(); queueSync(); }
+if (online()) { startLobby(); queueSync(); ladeFreigaben(); }
 if (S.me) $('#tabs').hidden = false;
 route();

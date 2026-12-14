@@ -110,6 +110,7 @@ a.stop:hover { transform: translateY(-3px) rotate(-.4deg); border-color: var(--s
 .game { display: flex; flex-direction: column; gap: 4px; text-decoration: none; color: var(--ink); background: var(--paper); border: 2px solid var(--line); border-radius: 20px; padding: 16px; box-shadow: var(--shadow); transition: transform .15s, border-color .15s; }
 .game:hover { transform: translateY(-3px); border-color: var(--rose); }
 .game .gicon { font-size: 2.2rem; } .game b { font-size: 1.15rem; } .game span { color: var(--muted); font-size: .92rem; }
+.game.locked { opacity: .55; filter: grayscale(.7); } .game.locked:hover { transform: none; border-color: var(--line); }
 .game .who { margin-top: auto; font-weight: 800; color: var(--sage-d); }
 .game.needon .who::after { content: ' · Anmeldung nötig'; color: var(--muted); }
 

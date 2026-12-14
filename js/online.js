@@ -23,10 +23,11 @@ const MSG = {
   CODE_TAKEN: 'Diesen Klassencode gibt es schon.',
   BAD_INPUT: 'Bitte Name und Klassencode (mind. 3 Zeichen) angeben.',
 };
+export const isMissing = (e) => /function .* does not exist|Could not find the function|PGRST202/i.test(`${e?.code || ''} ${e?.message || e}`);
 export function errText(e) {
   const m = String(e?.message || e || '');
   for (const k of Object.keys(MSG)) if (m.includes(k)) return MSG[k];
-  if (/function .* does not exist|Could not find the function|PGRST202/i.test(m)) return 'Die Datenbank ist noch nicht eingerichtet (Lehrkraft: zmk_schema.sql ausführen).';
+  if (isMissing(e)) return 'Die Datenbank ist noch nicht eingerichtet (Lehrkraft: zmk_schema.sql ausführen).';
   if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return 'Keine Verbindung zum Server. Prüfe das Internet.';
   return 'Fehler: ' + m;
 }
@@ -44,7 +45,9 @@ export const api = {
   sync: (me, xp, stations, game) => rpc('zmk_sync', { p_player: me.player_id, p_secret: me.secret, p_xp: xp, p_stations: stations, p_game: game || null }),
   drops: (me, drops) => rpc('zmk_set_drops', { p_player: me.player_id, p_secret: me.secret, p_drops: drops }),
   board: (me) => rpc('zmk_board', { p_player: me.player_id, p_secret: me.secret }),
+  flags: (me) => rpc('zmk_flags', { p_player: me.player_id, p_secret: me.secret }),
   // Lehrerseite
+  tSetFlag: (code, cls, what, open) => rpc('zmk_teacher_set_flag', { p_code: code, p_class: cls, p_what: what, p_open: open }),
   tClasses: (code) => rpc('zmk_teacher_classes', { p_code: code }),
   tAddClass: (code, name, cc) => rpc('zmk_teacher_add_class', { p_code: code, p_name: name, p_class_code: cc }),
   tOverview: (code, cls) => rpc('zmk_teacher_overview', { p_code: code, p_class: cls }),

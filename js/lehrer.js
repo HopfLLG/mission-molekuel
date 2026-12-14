@@ -24,6 +24,24 @@ function viewLogin() {
 }
 
 // ---------------------------------------------------------------------
+//  Freigabe-Buttons (Spiele, virtuelles Labor) je Klasse
+function freigaben(c) {
+  if (c.games_open === undefined) return [h('small', { class: 'err' }, 'Sperren noch nicht aktiv: zmk_schema.sql erneut ausführen.')];
+  return [['spiele', 'games_open', '🎮 Spiele'], ['labor', 'labs_open', '🔬 Labor']].map(([was, feld, name]) => {
+    const text = () => `${name}: ${c[feld] ? '🔓 frei' : '🔒 gesperrt'}`;
+    const b = h('button', { type: 'button', class: 'btn' + (c[feld] ? ' primary' : ''), title: 'Anklicken zum Freigeben bzw. Sperren', onclick: async () => {
+      b.disabled = true;
+      try {
+        const neu = (await api.tSetFlag(PW, c.id, was, !c[feld])).find((x) => x.id === c.id);
+        c[feld] = neu[feld]; b.textContent = text(); b.classList.toggle('primary', c[feld]);
+      } catch (e) { toast(errText(e), 'warn'); }
+      b.disabled = false;
+    } }, text());
+    return b;
+  });
+}
+
+// ---------------------------------------------------------------------
 async function viewClasses(cls) {
   screen();
   if (!cls) { try { cls = await api.tClasses(PW); } catch (e) { return toast(errText(e), 'warn'); } }
@@ -31,6 +49,7 @@ async function viewClasses(cls) {
   main.append(h('div', { class: 'card' }, h('h2', {}, 'Meine Klassen'),
     cls.length ? h('div', { class: 'classlist' }, ...cls.map((c) => h('div', { class: 'classrow' },
       h('div', {}, h('b', {}, c.name), h('small', {}, `Klassencode: `, h('code', {}, c.code), ` · ${c.players} angemeldet`)),
+      h('div', { class: 'row-btns' }, ...freigaben(c)),
       h('div', { class: 'row-btns' },
         h('button', { class: 'btn primary', onclick: () => viewBoss(c) }, '👾 Boss-Kampf'),
         h('button', { class: 'btn', onclick: () => viewOverview(c) }, '📊 Übersicht'),
@@ -92,6 +111,8 @@ function viewBoss(c) {
     h('div', { class: 'inline center' },
       h('label', {}, 'Fragen ', h('select', { onchange: (e) => (N = +e.target.value) }, ...[8, 10, 12, 15].map((n) => h('option', { value: n, selected: n === N }, n)))),
       h('label', {}, 'Sekunden pro Frage ', h('select', { onchange: (e) => (SEC = +e.target.value) }, ...[15, 20, 25, 30, 40].map((n) => h('option', { value: n, selected: n === SEC }, n))))),
+    h('p', { class: 'muted' }, 'Zum Mitspielen müssen die Spiele freigegeben sein:'),
+    h('div', { class: 'row-btns' }, freigaben(c)[0]),
     h('div', { class: 'row-btns' }, h('button', { class: 'btn primary xl', onclick: () => open() }, 'Boss-Raum öffnen'), h('button', { class: 'btn ghost', onclick: () => viewClasses() }, 'Zurück')));
   main.append(setup);
   function open() {
