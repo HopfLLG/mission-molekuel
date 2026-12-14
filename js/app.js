@@ -35,6 +35,14 @@ function addXP(n, game) {
   if (level().i > before) { const L = level(); confetti(); beep('win'); toast(`${L.icon} Neuer Rang: <b>${L.name}</b>!`, 'lvl'); }
   queueSync();
 }
+// XP für einen Stationsschritt: nur einmal, auch nach „Zurück“ oder Neustart der Station
+function earnOnce(key, n) {
+  const t = S.prog.tasks ??= {};
+  if (key in t) return 0;
+  t[key] = n; save();
+  if (n) addXP(n);
+  return n;
+}
 let syncT = null;
 function queueSync() { clearTimeout(syncT); syncT = setTimeout(flush, 800); }
 async function flush() {
@@ -170,7 +178,7 @@ function viewLogin(root) {
       S.me = r;
       // Server-Stand übernehmen (höherer Wert gewinnt)
       S.prog.xp = Math.max(S.prog.xp, r.xp || 0);
-      for (const [k, v] of Object.entries(r.stations || {})) { const s = S.prog.stations[k] || {}; if ((s.stars || 0) < v) S.prog.stations[k] = { ...s, stars: v, done: true }; }
+      for (const [k, v] of Object.entries(r.stations || {})) { const s = S.prog.stations[k] || {}; if (!s.done || (s.stars || 0) < v) S.prog.stations[k] = { ...s, stars: v, done: true }; }
       if (S.prog.xp > (r.xp || 0)) S.pending.xp = S.prog.xp - (r.xp || 0);
       save(); startLobby(); queueSync(); drawChip(); $('#tabs').hidden = false; go('#/karte');
     } catch (e2) { err.textContent = errText(e2); }
@@ -234,7 +242,7 @@ function viewStation(root, id) {
   const prev = S.prog.stations[st.id] || {};
   const first = !prev.done;
   const run = { i: 0, scores: [], xp: 0 };
-  let lab = null;
+  let lab = null, bonus = null; // bonus: null = in diesem Durchgang noch nicht abgeschlossen
   const dots = h('div', { class: 'dots' }, ...st.steps.map((_, i) => h('i', { 'data-i': i })));
   const head = h('div', { class: 'sthead' },
     h('a', { href: '#/karte', class: 'back' }, '← Karte'),
@@ -247,7 +255,7 @@ function viewStation(root, id) {
   show();
   function show() {
     lab?.destroy(); lab = null;
-    const s = st.steps[run.i];
+    const s = st.steps[run.i], key = `${st.id}/${run.i}`;
     dots.querySelectorAll('i').forEach((d, i) => { d.className = i < run.i ? 'past' : i === run.i ? 'now' : ''; });
     body.innerHTML = ''; nav.innerHTML = '';
     const next = h('button', { class: 'btn primary', onclick: () => { if (run.i + 1 < st.steps.length) { run.i++; show(); window.scrollTo({ top: body.offsetTop - 80, behavior: 'smooth' }); } else finish(); } }, run.i + 1 < st.steps.length ? 'Weiter ➜' : 'Station abschließen 🏁');
@@ -263,7 +271,7 @@ function viewStation(root, id) {
       body.append(box);
       renderTask(box, s, (score, extra) => {
         run.scores.push(score);
-        if (first) { const x = Math.round(score * 10); run.xp += x; if (x) addXP(x); }
+        if (first) run.xp += earnOnce(key, Math.round(score * 10));
         if (extra?.predict) { S.prog.predict = extra.predict; save(); }
         next.disabled = false;
       });
@@ -278,7 +286,7 @@ function viewStation(root, id) {
       lab = renderLab(lb, s.lab, (n) => {
         prog.querySelector('span').textContent = `Laborauftrag: ${Math.min(n, need)} / ${need}`;
         prog.querySelector('i').style.width = Math.min(100, (n / need) * 100) + '%';
-        if (n >= need && !got) { got = true; next.disabled = false; prog.classList.add('ok'); if (first) { run.xp += 15; addXP(15); } beep('ok'); }
+        if (n >= need && !got) { got = true; next.disabled = false; prog.classList.add('ok'); if (first) run.xp += earnOnce(key, 15); beep('ok'); }
       });
       prog.querySelector('span').textContent = prog.querySelector('span').textContent || `Laborauftrag: 0 / ${need}`;
       if (!first || frei) next.disabled = false;
@@ -293,7 +301,7 @@ function viewStation(root, id) {
         onSave: async (raw, means) => {
           const firstSave = !S.prog.drops;
           S.prog.dropsRaw = raw; S.prog.drops = means; save(); next.disabled = false;
-          if (firstSave && first) { run.xp += 20; addXP(20); }
+          if (firstSave && first) run.xp += earnOnce(key, 20);
           if (online()) { try { await api.drops(S.me, means); const b = await api.board(S.me); classDrops = b.drops || {}; } catch (e) { toast(errText(e), 'warn'); } }
         },
       });
@@ -305,11 +313,13 @@ function viewStation(root, id) {
     const avg = run.scores.length ? run.scores.reduce((a, b) => a + b, 0) / run.scores.length : 1;
     const n = avg >= .9 ? 3 : avg >= .75 ? 2 : avg >= .5 ? 1 : 0;
     const old = prev.stars || 0;
-    let bonus = 0;
-    if (first) bonus = 30 + n * 10; else if (n > old) bonus = (n - old) * 10;
-    S.prog.stations[st.id] = { done: true, stars: Math.max(old, n) }; save();
-    if (bonus) addXP(bonus); else queueSync();
-    confetti(); beep('win');
+    // Abschluss-XP nur einmal pro Durchgang, auch wenn der Dialog geschlossen und der Knopf erneut geklickt wird
+    if (bonus === null) {
+      bonus = first ? 30 + n * 10 : Math.max(0, n - old) * 10;
+      S.prog.stations[st.id] = { done: true, stars: Math.max(old, n) }; save();
+      if (bonus) addXP(bonus); else queueSync();
+      confetti(); beep('win');
+    }
     const nextSt = STATIONEN.find((x) => isFree(x) && !S.prog.stations[x.id]?.done);
     const close = modal(h('div', { class: 'center' },
       h('div', { class: 'bigicon' }, st.icon), h('h2', {}, `${st.titel}: geschafft!`),
